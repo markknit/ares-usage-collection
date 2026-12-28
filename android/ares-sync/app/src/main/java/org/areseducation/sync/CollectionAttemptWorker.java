@@ -7,6 +7,8 @@ import androidx.annotation.NonNull;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import java.io.IOException;
+
 public final class CollectionAttemptWorker extends Worker {
     public CollectionAttemptWorker(
             @NonNull Context appContext,
@@ -19,70 +21,51 @@ public final class CollectionAttemptWorker extends Worker {
     public Result doWork() {
         Context context = getApplicationContext();
         String collectionId = getInputData().getString(CollectionReminderReceiver.EXTRA_COLLECTION_ID);
-        CollectionSchedule.Collection collection = CollectionSchedule.find(collectionId);
-
-        if (!EnrollmentStore.isEnrolled(context)
-                || collection == null
-                || CollectionSchedule.isCompleted(context, collection.id)
-                || collection.dueDate.isAfter(CollectionSchedule.todayAtSchool())) {
+        CollectionSchedule.Collection due = CollectionSchedule.getPendingDueCollection(context);
+        if (!EnrollmentStore.isEnrolled(context) || due == null || !due.id.equals(collectionId)) {
             return Result.success();
         }
 
         AresWifiConnector connector = new AresWifiConnector(context);
         try {
-            Network currentWifi = connector.getCurrentWifiNetwork();
-            if (currentWifi != null && tryDownload(context, currentWifi, collection)) {
-                return Result.success();
+            boolean reachedServer = false;
+            for (Network wifi : connector.getWifiNetworks()) {
+                if (tryDownload(context, wifi, due.id)) {
+                    reachedServer = true;
+                    break;
+                }
             }
-
-            if (!AresWifiProvisioner.isComplete(context)) {
-                CollectionNotification.show(context, collection);
-                return Result.retry();
+            if (!reachedServer && AresWifiProvisioner.isComplete(context)) {
+                Network aresNetwork = connector.requestPreferredAresNetworkBlocking(30_000L);
+                reachedServer = tryDownload(context, aresNetwork, due.id);
             }
-
-            Network aresNetwork;
-            try {
-                aresNetwork = connector.requestPreferredAresNetworkBlocking(30_000L);
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                CollectionNotification.show(context, collection);
-                return Result.retry();
-            } catch (RuntimeException error) {
-                CollectionNotification.show(context, collection);
-                return Result.retry();
+            if (reachedServer) {
+                // A reachable server may still have an older schedule. Keep the cursor and retry.
+                CollectionNotification.cancel(context, due.id);
+            } else {
+                CollectionNotification.show(context, due);
             }
-
-            if (aresNetwork == null || !tryDownload(context, aresNetwork, collection)) {
-                CollectionNotification.show(context, collection);
-                return Result.retry();
-            }
-
-            return Result.success();
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException error) {
+            CollectionNotification.show(context, due);
         } finally {
             connector.close();
         }
+
+        CollectionSchedule.Collection remaining = CollectionSchedule.getPendingDueCollection(context);
+        return remaining != null && remaining.id.equals(collectionId) ? Result.retry() : Result.success();
     }
 
-    private boolean tryDownload(
-            Context context,
-            Network network,
-            CollectionSchedule.Collection collection) {
-        AresServerClient.Result download;
+    private boolean tryDownload(Context context, Network network, String collectionId) {
+        if (network == null) {
+            return false;
+        }
         try {
-            download = AresServerClient.downloadBlocking(context, network, collection.id);
-        } catch (Exception ex) {
+            AresServerClient.downloadBlocking(context, network, collectionId);
+            return true;
+        } catch (IOException error) {
             return false;
         }
-
-        if (download.statusCode != 200 || download.fileName == null) {
-            return false;
-        }
-
-        CollectionSchedule.markCompleted(context, collection.id);
-        CollectionReminderScheduler.cancel(context, collection.id);
-        CollectionNotification.cancel(context, collection.id);
-        CentralUploadScheduler.enqueuePending(context);
-        CollectionReminderScheduler.scheduleAll(context);
-        return true;
     }
 }

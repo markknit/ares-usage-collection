@@ -44,7 +44,8 @@ public final class CollectionNotification {
 
     public static void show(Context context, CollectionSchedule.Collection collection) {
         ensureChannel(context);
-        if (!canNotify(context) || CollectionSchedule.isCompleted(context, collection.id)) {
+        CollectionSchedule.Collection due = CollectionSchedule.getPendingDueCollection(context);
+        if (!canNotify(context) || due == null || !due.id.equals(collection.id)) {
             return;
         }
 

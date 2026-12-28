@@ -26,8 +26,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Build debug APK
-        run: gradle -p android/ares-sync :app:assembleDebug
+      - name: Test and build debug APK
+        run: gradle -p android/ares-sync :app:testDebugUnitTest :app:assembleDebug
       - name: Verify compiled production endpoints and cleartext domain
         run: python3 offline-installer/tools/render_profile.py --profile production --apk android/ares-sync/app/build/outputs/apk/debug/app-debug.apk
       - name: Build controlled acceptance APK
@@ -59,10 +59,10 @@ jobs:
           ARES Sync controlled integrated acceptance package
           Source commit: ${GITHUB_SHA}
           APK variant: acceptance
-          APK version: 0.8.0-rc15-acceptance
+          APK version: 0.8.0-rc16-acceptance
           APK SHA-256: ${apk_sha}
           Test behavior: 2026-Q3-MID is forced due in the acceptance APK only.
-          Production release builds keep the approved production schedule unchanged.
+          Production builds use the bundled calendar and valid school-server schedules.
           EOF
           test ! -e "$package_dir/admin.html"
           test ! -e "$package_dir/schools"

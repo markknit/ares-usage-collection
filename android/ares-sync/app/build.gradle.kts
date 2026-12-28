@@ -28,8 +28,8 @@ android {
         applicationId = "org.areseducation.sync"
         minSdk = 29
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.8.0-rc15"
+        versionCode = 24
+        versionName = "0.8.0-rc16"
         buildConfigField("boolean", "ACCEPTANCE_TEST_MODE", "false")
         buildConfigField("String", "LOCAL_SERVER_URL", "\"http://$localServerHost\"")
         if (aresProfile == "test") {
@@ -95,4 +95,6 @@ tasks.configureEach {
 
 dependencies {
     implementation("androidx.work:work-runtime:2.11.2")
+    implementation("com.google.code.gson:gson:2.13.2")
+    testImplementation("junit:junit:4.13.2")
 }

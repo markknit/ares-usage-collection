@@ -77,7 +77,7 @@ The central filename contract accepts real quarterly collection IDs and `AUTO`. 
 
 ## 2026 collection schedule
 
-The app schedule is maintained in `CollectionSchedule.java` and uses the `Africa/Nairobi` timezone. The pilot schedule may be temporarily adjusted during field testing; the repository version should be checked before production deployment.
+The app bundles the 2026 and 2027 calendar in `CollectionSchedule.java` and falls back to it until a valid school calendar has been saved. On school Wi-Fi it reads `/tracker/collection_schedule.json`, keeps its last accepted calendar across restarts, and replans reminders and collection work when the dates change. For deployment and future calendar updates, see the [2027 rollout note](../../docs/ARES_SYNC_2027_ROLLOUT.md).
 
 Reminders are scheduled for 08:00 Africa/Nairobi on each due date using Android `AlarmManager`. They are date reminders, not exact-to-the-minute alarms. The app also checks for overdue incomplete collections when opened, so a missed alarm does not remove the collection from the workflow. Reminder alarms are rescheduled after reboot, but only for an enrolled phone.
 

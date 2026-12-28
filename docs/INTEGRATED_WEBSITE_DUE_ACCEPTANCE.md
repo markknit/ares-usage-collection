@@ -25,7 +25,7 @@ The Android project contains a separate `acceptance` build type. It is debug-sig
 
 The acceptance build:
 
-- uses version `0.8.0-rc15-acceptance` / versionCode `23`;
+- uses version `0.8.0-rc16-acceptance` / versionCode `24`;
 - keeps the production release schedule unchanged in normal debug/release builds;
 - makes `2026-Q3-MID` due on the current Nairobi date inside the acceptance build;
 - queues the acceptance collection immediately after fresh enrollment rather than waiting for the normal 08:00 scheduled alarm;

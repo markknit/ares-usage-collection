@@ -16,34 +16,13 @@ import java.util.concurrent.Executors;
 public final class AresServerClient {
     private static final String ENDPOINT =
             BuildConfig.LOCAL_SERVER_URL + "/tracker/prepare_due_usage_upload.php";
-    private static final String PROBE_ENDPOINT =
+    private static final String SCHEDULE_ENDPOINT =
             BuildConfig.LOCAL_SERVER_URL + "/tracker/collection_schedule.json";
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
     public interface Callback {
-        void onSuccess(Result result);
+        void onSuccess(boolean downloaded);
         void onError(String message);
-    }
-
-    public static final class Result {
-        public final int statusCode;
-        public final String collectionId;
-        public final String dueDate;
-        public final String fileName;
-        public final long byteCount;
-
-        private Result(
-                int statusCode,
-                String collectionId,
-                String dueDate,
-                String fileName,
-                long byteCount) {
-            this.statusCode = statusCode;
-            this.collectionId = collectionId;
-            this.dueDate = dueDate;
-            this.fileName = fileName;
-            this.byteCount = byteCount;
-        }
     }
 
     private AresServerClient() {
@@ -62,14 +41,15 @@ public final class AresServerClient {
         });
     }
 
-    public static void probeBlocking(Network network) throws IOException {
+    public static synchronized void refreshScheduleBlocking(Context context, Network network)
+            throws IOException {
         if (network == null) {
             throw new IOException("No ARES local network is available.");
         }
 
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) network.openConnection(new URL(PROBE_ENDPOINT));
+            connection = (HttpURLConnection) network.openConnection(new URL(SCHEDULE_ENDPOINT));
             connection.setRequestMethod("GET");
             connection.setConnectTimeout(8000);
             connection.setReadTimeout(8000);
@@ -78,12 +58,15 @@ public final class AresServerClient {
 
             int status = connection.getResponseCode();
             if (status != HttpURLConnection.HTTP_OK) {
-                throw new IOException("ARES server probe returned HTTP " + status + ".");
+                throw new IOException("ARES schedule request returned HTTP " + status + ".");
+            }
+            if (connection.getContentLengthLong() > CollectionScheduleJson.MAX_BYTES) {
+                return;
             }
             try (InputStream input = connection.getInputStream()) {
-                if (input.read() < 0) {
-                    throw new IOException("ARES server probe returned an empty response.");
-                }
+                CollectionSchedule.acceptServerSchedule(context, CollectionScheduleJson.read(input));
+            } catch (IOException ignored) {
+                // Reachability is established. An unusable body leaves the calendar in place.
             }
         } finally {
             if (connection != null) {
@@ -92,7 +75,7 @@ public final class AresServerClient {
         }
     }
 
-    public static Result downloadBlocking(
+    public static synchronized boolean downloadBlocking(
             Context context,
             Network network,
             String expectedCollectionId) throws IOException {
@@ -100,13 +83,26 @@ public final class AresServerClient {
             throw new IOException("No Wi-Fi network is available.");
         }
 
+        try {
+            refreshScheduleBlocking(context, network);
+        } catch (IOException ignored) {
+            // Usage collection can still proceed with the locally available calendar.
+        }
+
+        CollectionSchedule schedule = CollectionSchedule.load(context);
+        int cursor = schedule.cursor(context);
+        CollectionSchedule.Collection due = schedule.dueAfter(cursor, schedule.today());
+        if (!EnrollmentStore.isEnrolled(context) || due == null
+                || (expectedCollectionId != null && !expectedCollectionId.equals(due.id))) {
+            return false;
+        }
+
         HttpURLConnection connection = null;
         File partial = null;
         try {
             String endpoint = ENDPOINT;
-            String lastCompleted = CollectionSchedule.lastCompletedId(context);
-            if (lastCompleted != null && !lastCompleted.isEmpty()) {
-                endpoint += "?last_completed=" + lastCompleted;
+            if (cursor >= 0) {
+                endpoint += "?last_completed=" + schedule.collections.get(cursor).id;
             }
 
             URL url = new URL(endpoint);
@@ -119,18 +115,19 @@ public final class AresServerClient {
 
             int status = connection.getResponseCode();
             String collection = connection.getHeaderField("X-ARES-Collection");
-            String dueDate = connection.getHeaderField("X-ARES-Due-Date");
 
-            if (status == HttpURLConnection.HTTP_NO_CONTENT) {
-                return new Result(status, collection, dueDate, null, 0);
+            if (status == HttpURLConnection.HTTP_NO_CONTENT
+                    || (status == HttpURLConnection.HTTP_BAD_REQUEST && cursor >= 0)) {
+                return false;
             }
 
             if (status != HttpURLConnection.HTTP_OK) {
                 throw new IOException("ARES server returned HTTP " + status + ".");
             }
 
-            if (expectedCollectionId != null && !expectedCollectionId.equals(collection)) {
-                throw new IOException("ARES server returned unexpected collection " + collection + ".");
+            if (!due.id.equals(collection)) {
+                // A server on a different schedule may have offered an older report.
+                return false;
             }
 
             String fileName = fileNameFromDisposition(
@@ -144,7 +141,11 @@ public final class AresServerClient {
                 throw new IOException("Could not create app-private pending directory.");
             }
 
-            File target = new File(pendingDir, safeFileName(fileName));
+            String safeName = safeFileName(fileName);
+            if (safeName.equals(".") || safeName.equals("..") || safeName.endsWith(".part")) {
+                throw new IOException("ARES server returned an invalid usage filename.");
+            }
+            File target = new File(pendingDir, safeName);
             partial = new File(pendingDir, target.getName() + ".part");
             if (partial.exists() && !partial.delete()) {
                 throw new IOException("Could not replace a stale partial download.");
@@ -164,20 +165,15 @@ public final class AresServerClient {
             if (bytes <= 0) {
                 throw new IOException("ARES server returned an empty usage file.");
             }
-            if (target.exists() && !target.delete()) {
-                throw new IOException("Could not replace an existing pending usage file.");
-            }
             if (!partial.renameTo(target)) {
                 throw new IOException("Could not finalize the pending usage file.");
             }
             partial = null;
 
-            return new Result(
-                    status,
-                    collection,
-                    dueDate,
-                    target.getName(),
-                    bytes);
+            CollectionSchedule.markCompleted(context, collection);
+            CentralUploadScheduler.enqueuePending(context);
+            CollectionReminderScheduler.scheduleAll(context);
+            return true;
         } finally {
             if (partial != null && partial.exists()) {
                 partial.delete();

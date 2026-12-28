@@ -3,11 +3,15 @@ package org.areseducation.sync;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.io.File;
+import java.time.Instant;
+
 public final class EnrollmentStore {
     private static final String PREFS = "org.areseducation.sync.device_enrollment";
     private static final String KEY_SCHOOL_ID = "school_id";
     private static final String KEY_CANONICAL_NAME = "canonical_name";
     private static final String KEY_DEVICE_ID = "device_id";
+    private static final String KEY_ENROLLED_AT = "enrolled_at";
     private static final String KEY_DEVICE_CREDENTIAL = "device_credential";
 
     private EnrollmentStore() {
@@ -41,8 +45,19 @@ public final class EnrollmentStore {
                 .putString(KEY_CANONICAL_NAME, result.canonicalName)
                 .putString(KEY_DEVICE_ID, result.deviceId)
                 .putString(KEY_DEVICE_CREDENTIAL, result.deviceCredential)
+                .putLong(KEY_ENROLLED_AT, System.currentTimeMillis())
                 .apply();
-        CollectionSchedule.initializeForEnrollment(context);
+    }
+
+    static Instant enrolledAt(Context context) {
+        long millis = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getLong(KEY_ENROLLED_AT, -1L);
+        if (millis < 0) {
+            // Older releases wrote this private file only when saving the enrollment.
+            File legacy = new File(context.getDataDir(), "shared_prefs/" + PREFS + ".xml");
+            millis = legacy.lastModified();
+        }
+        return millis > 0 && millis <= System.currentTimeMillis() ? Instant.ofEpochMilli(millis) : null;
     }
 
     static void clear(Context context) {

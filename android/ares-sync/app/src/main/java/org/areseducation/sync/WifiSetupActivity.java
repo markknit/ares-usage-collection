@@ -243,7 +243,7 @@ public final class WifiSetupActivity extends Activity {
                         continue;
                     }
                     runOnUiThread(() -> bodyText.setText(ssid + " connected successfully. Verifying the school server now..."));
-                    AresServerClient.probeBlocking(network);
+                    AresServerClient.refreshScheduleBlocking(WifiSetupActivity.this, network);
                     successfulSsid = ssid;
                     break;
                 } catch (SecurityException error) {

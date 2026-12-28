@@ -8,6 +8,8 @@ import android.net.NetworkRequest;
 import android.net.wifi.WifiNetworkSpecifier;
 import android.os.Build;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -27,16 +29,21 @@ public final class AresWifiConnector {
     }
 
     public Network getCurrentWifiNetwork() {
-        if (connectivityManager == null) {
-            return null;
-        }
-        for (Network network : connectivityManager.getAllNetworks()) {
-            NetworkCapabilities capabilities = connectivityManager.getNetworkCapabilities(network);
-            if (capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                return network;
+        List<Network> networks = getWifiNetworks();
+        return networks.isEmpty() ? null : networks.get(0);
+    }
+
+    List<Network> getWifiNetworks() {
+        List<Network> networks = new ArrayList<>();
+        if (connectivityManager != null) {
+            for (Network network : connectivityManager.getAllNetworks()) {
+                NetworkCapabilities capabilities = connectivityManager.getNetworkCapabilities(network);
+                if (capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    networks.add(network);
+                }
             }
         }
-        return null;
+        return networks;
     }
 
     public Network requestPreferredAresNetworkBlocking(long timeoutMillis) throws InterruptedException {

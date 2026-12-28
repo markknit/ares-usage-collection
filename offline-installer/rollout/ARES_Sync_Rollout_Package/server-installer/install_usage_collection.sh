@@ -140,22 +140,25 @@ for row in data['collections']:
     due_date = row.get('due_date')
     ensure(
         isinstance(collection_id, str) and re.fullmatch(
-            rf'{re.escape(school_year)}-Q[1-3]-(MID|END)', collection_id
+            r'\d{4}-Q[1-3]-(MID|END)', collection_id
         ),
         f'invalid production collection id: {collection_id!r}',
     )
     ensure(collection_id not in ids, f'duplicate collection id: {collection_id}')
     ensure(isinstance(label, str) and label.strip(), f'{collection_id} has no label')
     try:
+        if not isinstance(due_date, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', due_date):
+            raise ValueError('expected YYYY-MM-DD')
         parsed_date = datetime.date.fromisoformat(due_date)
     except (TypeError, ValueError) as exc:
         raise SystemExit(
             f'schedule validation failed: {collection_id} has an invalid due_date'
         ) from exc
-    ensure(parsed_date.year == int(school_year), f'{collection_id} due_date is outside school_year')
+    ensure(parsed_date.year == int(collection_id[:4]), f'{collection_id} due_date is outside its collection year')
     ids.add(collection_id)
     dates.append(parsed_date)
 
+ensure(dates[0].year == int(school_year), 'school_year must be the first collection year')
 ensure(dates == sorted(dates), 'schedule collections are not in chronological order')
 ensure(len(dates) == len(set(dates)), 'schedule contains duplicate due dates')
 print('schedule JSON validated')

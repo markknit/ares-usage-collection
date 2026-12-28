@@ -2,6 +2,7 @@ package org.areseducation.sync;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -9,7 +10,10 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -63,6 +67,7 @@ public final class MainActivity extends Activity {
     private RadioButton appearanceBlue;
     private RadioButton appearanceDark;
     private AresWifiConnector wifiConnector;
+    private ConnectivityManager.NetworkCallback scheduleWifiCallback;
     private boolean awaitingWifiSelection;
     private boolean applyingAppearance;
     private ThemeColors currentColors;
@@ -175,6 +180,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        watchWifiForSchedule();
         if (EnrollmentStore.isEnrolled(this)) {
             CentralUploadScheduler.enqueuePending(this);
             refreshScheduleStatus();
@@ -189,6 +195,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (scheduleWifiCallback != null) {
+            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(scheduleWifiCallback);
+            scheduleWifiCallback = null;
+        }
         if (statusText != null) {
             statusText.removeCallbacks(uploadStatusRefresh);
         }
@@ -214,6 +224,22 @@ public final class MainActivity extends Activity {
         }
 
         requestNotificationPermissionIfNeeded();
+    }
+
+    private void watchWifiForSchedule() {
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        if (manager == null || scheduleWifiCallback != null) {
+            return;
+        }
+        Context app = getApplicationContext();
+        scheduleWifiCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                CollectionScheduleWorker.refreshSoon(app);
+            }
+        };
+        manager.registerNetworkCallback(new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), scheduleWifiCallback);
     }
 
     private void showEnrollmentUi() {
@@ -328,6 +354,8 @@ public final class MainActivity extends Activity {
         enrolledSchoolText.setText(enrollment.canonicalName);
 
         CollectionReminderScheduler.scheduleAll(this);
+        CollectionScheduleWorker.schedulePeriodic(this);
+        CollectionScheduleWorker.refreshSoon(this);
         CentralUploadScheduler.enqueuePending(this);
         refreshScheduleStatus();
 
@@ -347,8 +375,8 @@ public final class MainActivity extends Activity {
     private void handleIntent(Intent intent) {
         if (intent != null && ACTION_COLLECTION_DUE.equals(intent.getAction())) {
             String collectionId = intent.getStringExtra(EXTRA_COLLECTION_ID);
-            CollectionSchedule.Collection collection = CollectionSchedule.find(collectionId);
-            if (collection != null && !CollectionSchedule.isCompleted(this, collection.id)) {
+            CollectionSchedule.Collection due = CollectionSchedule.getPendingDueCollection(this);
+            if (due != null && due.id.equals(collectionId)) {
                 if (AresWifiProvisioner.isComplete(this)) {
                     setStatus("ARES Sync is waiting for the school Wi-Fi. Android should connect to saved ARES or ARES2 automatically when available. If it does not, use the Wi-Fi button below.");
                 } else if (AresWifiProvisioner.isSupported()) {
@@ -436,24 +464,15 @@ public final class MainActivity extends Activity {
                 wifiNetwork,
                 new AresServerClient.Callback() {
                     @Override
-                    public void onSuccess(AresServerClient.Result result) {
+                    public void onSuccess(boolean downloaded) {
                         runOnUiThread(() -> {
-                            if (result.fileName != null) {
-                                if (CollectionSchedule.find(result.collectionId) != null) {
-                                    CollectionSchedule.markCompleted(MainActivity.this, result.collectionId);
-                                    CollectionReminderScheduler.cancel(MainActivity.this, result.collectionId);
-                                    CollectionNotification.cancel(MainActivity.this, result.collectionId);
-                                }
-                                CentralUploadScheduler.enqueuePending(MainActivity.this);
-                                CollectionReminderScheduler.scheduleAll(MainActivity.this);
-                                refreshScheduleStatus();
+                            refreshScheduleStatus();
+                            if (downloaded) {
                                 setStatus("Usage collection complete. It will be sent automatically when Internet access is available.");
-                            } else if (result.statusCode == 204) {
-                                CollectionReminderScheduler.scheduleAll(MainActivity.this);
-                                refreshScheduleStatus();
-                                setStatus("No usage collection is due right now.");
+                            } else if (CollectionSchedule.getPendingDueCollection(MainActivity.this) != null) {
+                                setStatus("The school server has not offered this report yet. ARES Sync will try again automatically.");
                             } else {
-                                setStatus("The school server responded, but no usage file was received. Please try again.");
+                                setStatus("No usage collection is due right now.");
                             }
                             setButtonsEnabled(true);
                         });
@@ -518,7 +537,7 @@ public final class MainActivity extends Activity {
             }
         } else {
             chooseWifiButton.setVisibility(View.GONE);
-            scheduleText.setText("2026 collections complete\n\nNo further collection is scheduled on this phone."
+            scheduleText.setText("No further collection is scheduled yet.\n\nARES Sync checks for new dates on school Wi-Fi."
                     + uploadLine);
         }
     }

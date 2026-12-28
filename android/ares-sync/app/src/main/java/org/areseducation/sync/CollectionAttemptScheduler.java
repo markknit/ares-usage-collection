@@ -14,10 +14,13 @@ public final class CollectionAttemptScheduler {
     private CollectionAttemptScheduler() {
     }
 
+    static void cancel(Context context, String collectionId) {
+        WorkManager.getInstance(context).cancelUniqueWork(WORK_PREFIX + collectionId);
+    }
+
     public static void enqueue(Context context, String collectionId) {
         if (!EnrollmentStore.isEnrolled(context)
-                || collectionId == null
-                || CollectionSchedule.isCompleted(context, collectionId)) {
+                || collectionId == null) {
             return;
         }
 
